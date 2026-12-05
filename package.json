@@ -1,0 +1,14 @@
+{
+  "name": "dsh-approval-guard",
+  "version": "0.1.0",
+  "description": "Deterministic fast paths and model review for native DeepSeek Harness shell calls.",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/XYRen-FXTech/dsh-approval-guard.git" },
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": "./src/index.js",
+  "files": ["src", "cordis.patch.yml", "README.md"],
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}
