@@ -1,6 +1,6 @@
 {
   "name": "dsh-approval-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deterministic fast paths and model review for native DeepSeek Harness shell calls.",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/XYRen-FXTech/dsh-approval-guard.git" },

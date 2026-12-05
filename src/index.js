@@ -1,6 +1,7 @@
 import { appendFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { matchesFastPath, resolveConfig, shellTools } from './config.js'
+import { resolveConfig, shellTools } from './config.js'
+import { matchFastPath } from './fast-path.js'
 import { authorizationContext, hasLikelySecret, scriptContext } from './context.js'
 import { buildRequest, readReview } from './reviewer.js'
 
@@ -61,6 +62,9 @@ export function apply(ctx, input) {
         return 'Approval Guard: shell scope changed before dispatch. Submit a fresh call.'
       }
       try {
+        if (scoped.fastRule && scoped.fastRule !== matchFastPath(config, exec.name, exec.arguments, now)) {
+          return 'Approval Guard: a fast-path input changed before dispatch. Submit a fresh call.'
+        }
         if (scoped.script && !scoped.script.current()) {
           return 'Approval Guard: script evidence changed before dispatch. Submit a fresh call.'
         }
@@ -98,8 +102,10 @@ export function apply(ctx, input) {
       if (downstream && downstream.kind !== 'allow') return downstream
       if (exec.signal.aborted || disposal.signal.aborted) return { kind: 'cancel' }
 
-      if (matchesFastPath(config, exec.name, args)) {
-        return finish(downstream, { source: 'rule', decision: 'allow' })
+      const fastRule = matchFastPath(config, exec.name, args, scope)
+      if (fastRule) {
+        scope.fastRule = fastRule
+        return finish(downstream, { source: 'rule', decision: 'allow', rule: fastRule })
       }
 
       const serialized = JSON.stringify(args)

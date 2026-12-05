@@ -1,10 +1,5 @@
 export const shellTools = ['bash', 'pwsh']
 
-const defaults = {
-  bash: ['pwd', 'pwd -P'],
-  pwsh: ['Get-Location', 'Microsoft.PowerShell.Management\\Get-Location'],
-}
-
 function integer(value, fallback, min, max, name) {
   const result = value ?? fallback
   if (!Number.isInteger(result) || result < min || result > max) {
@@ -34,8 +29,8 @@ export function resolveConfig(input = {}) {
     throw new Error('allowCommands must be a mapping of bash and/or pwsh to exact command arrays')
   }
   const allowed = new Map()
-  for (const tool of shellTools) {
-    const commands = allowCommands[tool] ?? defaults[tool]
+  for (const tool of Object.keys(allowCommands)) {
+    const commands = allowCommands[tool]
     if (!Array.isArray(commands) || commands.length > 100
       || commands.some(command => typeof command !== 'string' || !command.trim() || command.length > 1024)) {
       throw new Error('allowCommands.' + tool + ' must contain up to 100 non-empty literal commands')
@@ -50,12 +45,4 @@ export function resolveConfig(input = {}) {
     maxActionBytes: integer(maxActionBytes, 16000, 512, 128000, 'maxActionBytes'),
     maxScriptBytes: integer(maxScriptBytes, 8192, 0, 64000, 'maxScriptBytes'),
   }
-}
-
-export function matchesFastPath(config, name, args) {
-  const fields = ['command', 'description', 'timeoutMs', 'workdir', 'run_in_background']
-  return config.allowed.get(name)?.has(args.command)
-    && Object.keys(args).every(key => fields.includes(key))
-    && (args.workdir === undefined || args.workdir === '.')
-    && (args.run_in_background === undefined || args.run_in_background === false)
 }
