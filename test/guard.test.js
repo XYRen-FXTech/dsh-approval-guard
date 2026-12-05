@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apply } from '../src/index.js'
+import { apply, guardPreset } from '../src/index.js'
 import { resolveConfig } from '../src/config.js'
 import { authorizationContext, scriptContext } from '../src/context.js'
 
@@ -27,7 +27,9 @@ function fixture(config, response = allow, options = {}) {
   let pre
   let guard
   let nextCalls = 0
+  let preset = options.preset ?? guardPreset
   const ctx = {
+    permissionPresets: { current: () => preset, names: ['workspace-write', guardPreset] },
     tools: { guard: fn => { guard = fn; return () => {} } },
     workingDirectory: { get: () => scope.cwd },
     sandboxPolicy: { resolve: () => scope },
@@ -57,6 +59,7 @@ function fixture(config, response = allow, options = {}) {
   apply(ctx, config)
   return {
     requests, signal,
+    select: name => { preset = name },
     move: cwd => { scope = { ...scope, cwd } },
     nextCalls: () => nextCalls,
     async run(command, args = {}, name = 'pwsh') {
@@ -120,6 +123,42 @@ test('preserves native escalation and rejects an unconfined or changed session',
   const unconfined = fixture({}, allow, { scope: { mode: 'danger-full-access' } })
   assert.equal((await unconfined.run('Get-Location')).result.info.code, 'GUARD_UNCONFINED')
   assert.equal(unconfined.requests.length, 0)
+})
+
+test('native presets keep their original decisions and never invoke the reviewer', async () => {
+  for (const preset of ['read-only', 'workspace-write', 'danger-full-access', 'auto', 'custom']) {
+    const mode = preset === 'auto' ? 'danger-full-access' : preset
+    const subject = fixture({}, deny, { preset, scope: { mode } })
+    const call = await subject.run('Write-Output "ordinary preset"')
+    assert.equal(call.result, allowed, preset)
+    assert.equal(call.guard(), undefined, preset)
+    assert.equal(subject.nextCalls(), 1, preset)
+    assert.equal(subject.requests.length, 0, preset)
+  }
+})
+
+test('switching presets does not reuse or skip an in-flight decision', async () => {
+  const subject = fixture()
+  const guarded = await subject.run('Get-Location')
+  subject.select('workspace-write')
+  assert.match(guarded.guard(), /preset changed/u)
+
+  const ordinary = await subject.run('Write-Output "outside the guard"')
+  subject.select(guardPreset)
+  assert.match(ordinary.guard(), /preset changed/u)
+  assert.equal(subject.requests.length, 0)
+
+  const changing = fixture({}, allow, {
+    beforeResponse: () => changing.select('workspace-write'),
+  })
+  assert.equal((await changing.run('Write-Output "pending"')).result.kind, 'cancel')
+})
+
+test('a manual approval policy override does not disable an explicitly selected guard', async () => {
+  const events = [user('Print this marker.'), { type: 'permission/preset', data: { preset: guardPreset } }]
+  const subject = fixture({}, deny, { events, preset: 'custom' })
+  assert.equal((await subject.run('Write-Output "reviewed"')).result.info.code, 'GUARD_MODEL_DENIED')
+  assert.equal(subject.requests.length, 1)
 })
 
 test('observe records verdicts without changing decisions or evaluating next twice', async () => {

@@ -4,7 +4,9 @@ DeepSeek Harness 的原生 Shell 审查插件。完整命令命中确定性规�
 
 ## 启用
 
-适用于桌面版或 Web 的标准 Agent 模式，主要拦截 Windows 的 `pwsh` 和其他平台的 `bash`。安装插件后，选择「工作区内修改」或「仅可查看」。普通的 DSH 单次沙箱升级请求仍由原生审批服务处理。
+适用于桌面版或 Web 的标准 Agent 模式，审查 Windows 的 `pwsh` 和其他平台的 `bash`。在会话的权限菜单选择 **工作区内修改 · 自动审批**，或输入 `/permission workspace-write-auto-approval`。该预设使用 DSH 的工作区写入沙箱，单次升级继续交给原生审批服务。
+
+切回「工作区内修改」即可恢复原生工具链。插件仅在独立预设下进行匹配、模型审查或记录，用同一个权限菜单按会话切换。
 
 可以从源码包试用，无需先发布 npm 包。用 Node.js 24 的终端在仓库中执行：
 
@@ -16,32 +18,30 @@ npm.cmd pack
 在 DSH 桌面版的「应用 → 管理 dsh 命令」中注册 CLI。完全退出桌面版，然后用生成的 tarball 安装并重新打开 DSH：
 
 ```powershell
-dsh plugin --profile desktop add ./dsh-approval-guard-0.2.0.tgz
+dsh plugin --profile desktop add ./dsh-approval-guard-0.2.1.tgz
 ```
 
-Web 按同样方式选用 `--profile web`，然后重启 Web 进程。也可以通过 `--patch` 给 Web 或 headless 加载源码，避免修改常驻配置：
+Web 安装时将 `--profile desktop` 换成 `--profile web`，然后重启 Web 进程。可以在对应 profile 的 `cordis.patch.yml` 中通过 `id: approval-guard` 配置审查器。例如，以下配置使用已登录的 DeepSeek 账号：
 
 ```yaml
-- insert:
-    - id: approval-guard
-      name: F:/Git_Storage/Github/dsh-approval-guard/src/index.js
-      config:
-        provider: deepseek-account
-        model: deepseek-flash
-        mode: active
+- id: approval-guard
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    mode: active
 ```
 
-```powershell
-dsh --profile web --patch ./guard-local.yml
-```
+使用自定义权限表的 profile，需要把 bundle 中的 `workspace-write-auto-approval` 条目加入现有 `permission.config.presets`。DSH 会优先使用 profile 自己的完整权限表。
 
-配置已安装的插件时，在对应 profile 的 `cordis.patch.yml` 中使用 `id: approval-guard` 修改现有条目。模型的 provider 和 model 使用 DSH 已配置的路由。上面的示例使用已登录的 DeepSeek 账号。用独立 provider 和 model 配置可将审查交给不同的模型。
+headless 先将 tarball 装到 `headless` profile，再通过 `--permission-mode workspace-write-auto-approval` 选择。使用 `--approval-policy never` 时，独立预设仍然审查工具，需人工裁决的操作由原生策略拒绝。
+
+
 
 ## 配置
 
 | 配置 | 默认值 | 行为 |
 | --- | --- | --- |
-| `mode` | `active` | `observe` 计算并记录意见，执行结果遵循原生链路。 |
+| `mode` | `active` | 在独立预设下，`observe` 计算并记录意见，执行结果遵循原生链路。 |
 | `provider` / `model` | 当前 Agent 的请求路由 | 设置时须成对指定。每次审查用独立的无工具请求。 |
 | `reasoningEffort` | 审查模型默认值 | 填写该 DSH 路由支持的推理级别。 |
 | `guidance` | 空 | 追加到固定审查策略的部署指引。 |
@@ -75,7 +75,7 @@ dsh --profile web --patch ./guard-local.yml
 ## 执行边界
 
 - 快路径命中后仍走已有的 DSH 工具策略。独立模型只有在明确返回低风险和清楚授权时才能自动放行。模型拒绝会拦截该调用，超时、无效结果和关键证据不足会走人审。在无审批答复端的 headless 中，人审请求按 DSH 原生逻辑拒绝。
-- 启用时，已经处于完全权限的会话无法通过本插件执行原生 Shell。显式的单次升级仍使用 DSH 自带审批，建议只装一个原生审批答复器。
+- 独立预设内的显式单次升级仍使用 DSH 自带审批。原生「仅可查看」「工作区内修改」「完全权限」依照 DSH 自己的规则运行。
 - 本插件只管上述原生 Shell。Code Mode、终端输入、MCP、文件工具和其他插件各有自己的入口。Windows DSH 沙箱主要约束文件写入，读取和联网仍受宿主环境权限支配。
 - 用户授权和原始调用中疑似包含密钥时会尽力跳过，但脱敏检测无法识别所有专有数据。审查端点可收到用户文本、命令和符合条件的脚本内容。审核日志只留决策元数据。
 - 脚本证据在允许后会再次检查文件身份和状态。检查和操作系统实际打开文件之间仍存在竞态。

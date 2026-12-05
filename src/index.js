@@ -6,7 +6,8 @@ import { authorizationContext, hasLikelySecret, scriptContext } from './context.
 import { buildRequest, readReview } from './reviewer.js'
 
 export const name = 'approval-guard'
-export const inject = ['tools', 'sandboxPolicy', 'workingDirectory', 'llm']
+export const inject = ['tools', 'sandboxPolicy', 'workingDirectory', 'llm', 'permissionPresets']
+export const guardPreset = 'workspace-write-auto-approval'
 
 const denial = (code, reason) => ({
   kind: 'deny',
@@ -23,6 +24,17 @@ function reviewerRoute(config, session) {
   if (config.provider && config.model) return { provider: config.provider, model: config.model }
   const route = session.requestHeader()?.config
   return route?.provider && route?.model ? { provider: route.provider, model: route.model } : undefined
+}
+
+function guardSelected(presets, session) {
+  const current = presets.current(session)
+  if (current === guardPreset) return true
+  if (current !== 'custom' || !presets.names.includes(guardPreset)) return false
+
+  // An explicit headless approval-policy override can make DSH display
+  // "custom" while the last selected permission preset still owns the review.
+  const selection = session.snapshotEvents().findLast(event => event.type === 'permission/preset')
+  return selection?.data.preset === guardPreset
 }
 
 function scopeOf(ctx, session) {
@@ -56,8 +68,14 @@ export function apply(ctx, input) {
       if (config.mode !== 'active' || !exec.agent || !shellTools.includes(exec.name)) return
       const scoped = pending.get(exec.token)
       pending.delete(exec.token)
-      const now = scopeOf(ctx, exec.agent.session)
-      if (!scoped || !isConfined(now.mode)
+      const session = exec.agent.session
+      const selected = guardSelected(ctx.permissionPresets, session)
+      if (!scoped && !selected) return
+      if (!scoped || !selected) {
+        return 'Approval Guard: permission preset changed before dispatch. Submit a fresh call.'
+      }
+      const now = scopeOf(ctx, session)
+      if (!isConfined(now.mode)
         || scoped.mode !== now.mode || scoped.cwd !== now.cwd || scoped.workspaceRoot !== now.workspaceRoot) {
         return 'Approval Guard: shell scope changed before dispatch. Submit a fresh call.'
       }
@@ -76,11 +94,16 @@ export function apply(ctx, input) {
     const stopReview = ctx.on('tools/pre-execute', async (exec, next) => {
       if (!exec.agent || !shellTools.includes(exec.name)) return next()
       const { session } = exec.agent
+      if (!guardSelected(ctx.permissionPresets, session)) return next()
+
       const args = exec.arguments
       const scope = scopeOf(ctx, session)
+      const cancelled = () => exec.signal.aborted || disposal.signal.aborted
+        || (config.mode === 'active' && !guardSelected(ctx.permissionPresets, session))
       const finish = async (decision, details) => {
+        if (cancelled()) return { kind: 'cancel' }
         await audit(exec, details)
-        if (exec.signal.aborted || disposal.signal.aborted) return { kind: 'cancel' }
+        if (cancelled()) return { kind: 'cancel' }
         return config.mode === 'observe' ? next() : decision
       }
 
@@ -100,7 +123,7 @@ export function apply(ctx, input) {
 
       const downstream = config.mode === 'active' ? await next() : undefined
       if (downstream && downstream.kind !== 'allow') return downstream
-      if (exec.signal.aborted || disposal.signal.aborted) return { kind: 'cancel' }
+      if (cancelled()) return { kind: 'cancel' }
 
       const fastRule = matchFastPath(config, exec.name, args, scope)
       if (fastRule) {
@@ -149,7 +172,7 @@ export function apply(ctx, input) {
       } catch {
         result = { failure: timeout.aborted ? 'timeout' : 'invalid_or_unavailable_review' }
       }
-      if (exec.signal.aborted || disposal.signal.aborted) return { kind: 'cancel' }
+      if (cancelled()) return { kind: 'cancel' }
 
       const { verdict } = result
       const details = {

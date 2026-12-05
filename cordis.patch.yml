@@ -1,3 +1,22 @@
+# DSH replaces the permission config as a whole. Preserve the shipped
+# entries and their order so the host keeps inferring its native default.
+- id: permission
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+      workspace-write-auto-approval:
+        name: 工作区内修改 · 自动审批
+        description: 在工作区沙箱内使用 Approval Guard 审查原生 Shell 调用。
+        sandbox: workspace-write
+        approval: ask
 - insert:
     - id: approval-guard
       name: dsh-approval-guard
